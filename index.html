@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>風味化合物模型 Flavour Compound Model</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#150f14;color:#f3e7d3;line-height:1.55}
+.age{background:#8f1d1d;color:#fff;text-align:center;font-weight:800;font-size:1.15rem;padding:.7rem .5rem;position:sticky;top:0;z-index:10}
+header,main,footer{max-width:980px;margin:auto;padding:1rem}h1{margin:.4rem 0;color:#f0b64f;font-size:clamp(1.5rem,5vw,2.4rem)}
+.sub{color:#cbb894}.badge{display:inline-block;background:#5a3a12;border:1px solid #c98a2d;color:#ffd98a;border-radius:999px;padding:.15rem .7rem;font-size:.85rem}
+.grid{display:grid;grid-template-columns:1fr;gap:1rem}@media(min-width:820px){.grid{grid-template-columns:1fr 1fr}}
+.card{background:#241708;border:1px solid #4d3418;border-radius:14px;padding:1rem}label{display:block;margin:.55rem 0 .1rem;font-size:.88rem}
+input[type=range]{width:100%;accent-color:#e79a2e}.val{color:#ffd98a;font-weight:700}
+canvas{width:100%;max-width:420px;height:auto;display:block;margin:auto}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.6rem;margin-top:.8rem}
+.stat{background:#2e1d0b;border-radius:10px;padding:.6rem}.stat b{display:block;font-size:1.15rem;color:#ffd98a}
+table{width:100%;border-collapse:collapse;font-size:.85rem}th,td{padding:.3rem;border-bottom:1px solid #4d3418;text-align:right}th:first-child,td:first-child{text-align:left}
+footer{color:#b7a27e;font-size:.85rem;border-top:1px solid #4d3418}
+button{background:#3a2610;color:#ffd98a;border:1px solid #c98a2d;border-radius:999px;padding:.4rem .9rem;margin:.2rem;cursor:pointer;font-weight:700}
+.bar{height:8px;background:#120b04;border-radius:4px}.bar i{display:block;height:100%;background:#e79a2e;border-radius:4px}
+</style></head><body>
+<div class="age">⚠ 未滿十八歲禁止飲酒 ⚠</div>
+<header><h1>👃 風味化合物模型</h1><div class="sub">Flavour Compound Model — 同類物濃度 × 感知閾值 × 遮蔽交互作用</div>
+<p><span class="badge">示意模型 · 教育用途</span></p>
+<p>酯類、醛類、酚類等同類物濃度先除以感知閾值得到氣味活度值（OAV），再經 Stevens 冪次非線性感知與化合物間遮蔽／協同交互作用，映射為六軸風味雷達。拖動滑桿（對數濃度）或選預設酒款風格，觀察「濃度加倍 ≠ 感知加倍」。</p>
+<p id="presets"></p></header>
+<main><div class="grid">
+<section class="card"><h2>化合物濃度（mg/L，對數滑桿）</h2><div id="sliders"></div>
+<label>品飲酒精度 ABV（加水稀釋效應）<span class="val" id="vAbv"></span></label>
+<input id="abv" type="range" min="20" max="60" step="1" value="43">
+<p class="sub">疏水性化合物（酯、內酯、酚）在高 ABV 被乙醇「鎖住」、閾值上升；加水稀釋反而釋放香氣——模型以閾值乘子 exp(k·(ABV−43)/20) 表示。</p></section>
+<section class="card"><h2>風味雷達</h2><canvas id="radar" width="420" height="380"></canvas>
+<div class="stats" id="stats"></div><div id="axes"></div></section>
+</div>
+<section class="card" style="margin-top:1rem"><h2>化合物明細</h2><div id="tbl"></div></section>
+<section class="card" style="margin-top:1rem"><h2>模型說明（示意模型）</h2>
+<p>OAV=C/閾值；感知強度 ψ=10·OAV<sup>n</sup>/(3<sup>n</sup>+OAV<sup>n</sup>)（Stevens 指數 n≈0.4–0.8，飽和上限 10）。遮蔽：ψ′<sub>i</sub>=ψ<sub>i</sub>·exp(−Σ<sub>j</sub>m<sub>ij</sub>ψ<sub>j</sub>/10)，m&gt;0 為遮蔽（如癒創木酚遮蔽果香酯）、m&lt;0 為協同（如香草醛增強果香）。雷達軸分數=10(1−exp(−Σw·ψ′/12))，平衡度=1−軸分數變異係數。閾值與交互係數為文獻量級之教育示意值，個體感知差異極大。</p></section>
+</main>
+<footer><p><strong>未滿十八歲禁止飲酒。</strong>本頁為示意模型，僅供教育與資訊用途，風味分數不代表任何實際產品品質，不構成飲酒建議。飲酒過量，有害健康。</p></footer>
+<script>
+"use strict";
+var AXES=["果香","花香","香草／橡木","煙燻酚香","麥芽穀物","辛辣溶劑"];
+// threshold mg/L (illustrative literature-order), n=Stevens exponent, hydro=hydrophobicity 0..1,
+// w = weights onto AXES
+var COMPOUNDS=[
+ {id:"ethylAcetate",name:"乙酸乙酯",cat:"酯類",threshold:33,n:0.55,hydro:0.5,w:[0.7,0.3,0,0,0,0.8]},
+ {id:"ethylHexanoate",name:"己酸乙酯",cat:"酯類",threshold:0.014,n:0.45,hydro:0.9,w:[1,0.4,0,0,0,0]},
+ {id:"isoamylAcetate",name:"乙酸異戊酯",cat:"酯類",threshold:0.03,n:0.5,hydro:0.8,w:[0.9,0.5,0,0,0,0.1]},
+ {id:"acetaldehyde",name:"乙醛",cat:"醛類",threshold:10,n:0.6,hydro:0.2,w:[0.4,0,0,0,0.2,0.9]},
+ {id:"furfural",name:"糠醛",cat:"醛類",threshold:15,n:0.5,hydro:0.4,w:[0,0,0.5,0.2,0.8,0]},
+ {id:"vanillin",name:"香草醛",cat:"酚醛",threshold:0.06,n:0.45,hydro:0.6,w:[0.2,0.2,1,0,0,0]},
+ {id:"oakLactone",name:"橡木內酯",cat:"內酯",threshold:0.79,n:0.5,hydro:0.9,w:[0.1,0,0.9,0,0.1,0]},
+ {id:"guaiacol",name:"癒創木酚",cat:"酚類",threshold:0.02,n:0.55,hydro:0.7,w:[0,0,0.1,1,0,0.2]},
+ {id:"eugenol",name:"丁香酚",cat:"酚類",threshold:0.006,n:0.5,hydro:0.8,w:[0,0.4,0.5,0.5,0,0.2]},
+ {id:"diacetyl",name:"雙乙醯",cat:"酮類",threshold:0.05,n:0.5,hydro:0.3,w:[0.2,0,0.4,0,0.7,0]},
+ {id:"isoamylAlcohol",name:"異戊醇",cat:"高級醇",threshold:65,n:0.65,hydro:0.5,w:[0.2,0.1,0,0,0.4,1]},
+ {id:"aceticAcid",name:"乙酸",cat:"酸類",threshold:200,n:0.7,hydro:0.1,w:[0.3,0,0,0,0.2,0.7]}];
+// masking matrix entries [target, source, m] m>0 masks, m<0 enhances
+var INTERACTIONS=[
+ ["ethylHexanoate","guaiacol",0.55],["isoamylAcetate","guaiacol",0.45],
+ ["vanillin","aceticAcid",0.35],["ethylHexanoate","aceticAcid",0.3],
+ ["guaiacol","diacetyl",0.3],["isoamylAcetate","ethylAcetate",0.25],
+ ["ethylHexanoate","vanillin",-0.25],["isoamylAcetate","vanillin",-0.2],
+ ["furfural","vanillin",-0.15],["acetaldehyde","isoamylAlcohol",0.2]];
+function byId(id){return COMPOUNDS.filter(function(c){return c.id===id;})[0];}
+function effectiveThreshold(c,abv){abv=abv==null?43:abv;
+  return c.threshold*Math.exp(c.hydro*(abv-43)/20);}
+function oav(conc,c,abv){return conc/effectiveThreshold(c,abv);}
+function perceivedIntensity(o,n){if(o<=0)return 0;var a=Math.pow(o,n),b=Math.pow(3,n);
+  return 10*a/(b+a);}
+function analyse(concs,abv){
+  abv=abv==null?43:abv;
+  var rows=COMPOUNDS.map(function(c){
+    var conc=Math.max(0,concs[c.id]||0),o=oav(conc,c,abv);
+    return {id:c.id,name:c.name,cat:c.cat,conc:conc,threshold:effectiveThreshold(c,abv),
+      oav:o,intensity:perceivedIntensity(o,c.n),effective:0};});
+  var idx={};rows.forEach(function(r){idx[r.id]=r;});
+  rows.forEach(function(r){
+    var s=0;
+    INTERACTIONS.forEach(function(it){if(it[0]===r.id)s+=it[2]*idx[it[1]].intensity/10;});
+    r.effective=Math.min(10,r.intensity*Math.exp(-s));r.maskFactor=Math.exp(-s);});
+  var axes=AXES.map(function(name,ai){
+    var sum=0;rows.forEach(function(r){sum+=byId(r.id).w[ai]*r.effective;});
+    return {name:name,score:10*(1-Math.exp(-sum/12))};});
+  var total=axes.reduce(function(a,x){return a+x.score;},0);
+  var mean=total/AXES.length;
+  var sd=Math.sqrt(axes.reduce(function(a,x){return a+(x.score-mean)*(x.score-mean);},0)/AXES.length);
+  var balance=mean>0?Math.max(0,1-sd/mean):0;
+  var dominant=axes.slice().sort(function(a,b){return b.score-a.score;})[0];
+  return {compounds:rows,axes:axes,balance:balance,dominant:dominant?dominant.name:null,abv:abv};
+}
+var PRESETS={
+ "斯佩塞花果香":{ethylAcetate:80,ethylHexanoate:0.12,isoamylAcetate:0.25,acetaldehyde:15,furfural:12,vanillin:1.2,oakLactone:1.5,guaiacol:0.01,eugenol:0.01,diacetyl:0.08,isoamylAlcohol:180,aceticAcid:150},
+ "艾雷島泥煤":{ethylAcetate:45,ethylHexanoate:0.05,isoamylAcetate:0.08,acetaldehyde:20,furfural:20,vanillin:0.7,oakLactone:1,guaiacol:0.6,eugenol:0.08,diacetyl:0.03,isoamylAlcohol:170,aceticAcid:200},
+ "波本桶香草":{ethylAcetate:70,ethylHexanoate:0.08,isoamylAcetate:0.15,acetaldehyde:12,furfural:30,vanillin:4,oakLactone:4,guaiacol:0.03,eugenol:0.03,diacetyl:0.15,isoamylAlcohol:160,aceticAcid:120},
+ "年輕新酒":{ethylAcetate:220,ethylHexanoate:0.04,isoamylAcetate:0.1,acetaldehyde:90,furfural:2,vanillin:0.02,oakLactone:0.05,guaiacol:0.005,eugenol:0.002,diacetyl:0.3,isoamylAlcohol:420,aceticAcid:90}};
+window.__app={COMPOUNDS:COMPOUNDS,AXES:AXES,INTERACTIONS:INTERACTIONS,PRESETS:PRESETS,
+ effectiveThreshold:effectiveThreshold,oav:oav,perceivedIntensity:perceivedIntensity,analyse:analyse};
+function $(id){return document.getElementById(id);}
+// sliders: log10 concentration from threshold/30 to threshold*3000
+var state=Object.assign({},PRESETS["斯佩塞花果香"]);
+var slidersEl=$("sliders");
+COMPOUNDS.forEach(function(c){
+  var lab=document.createElement("label");
+  lab.innerHTML=c.name+"（"+c.cat+"，閾值 "+c.threshold+" mg/L）<span class='val' id='v-"+c.id+"'></span>";
+  var inp=document.createElement("input");inp.type="range";inp.id="s-"+c.id;
+  inp.min=Math.log10(c.threshold/30);inp.max=Math.log10(c.threshold*3000);inp.step=0.01;
+  inp.value=Math.log10(Math.max(state[c.id],c.threshold/30));
+  inp.addEventListener("input",function(){state[c.id]=Math.pow(10,+inp.value);render();});
+  slidersEl.appendChild(lab);slidersEl.appendChild(inp);});
+Object.keys(PRESETS).forEach(function(name){
+  var b=document.createElement("button");b.textContent=name;
+  b.addEventListener("click",function(){state=Object.assign({},PRESETS[name]);
+    COMPOUNDS.forEach(function(c){var el=$("s-"+c.id);if(el)el.value=Math.log10(Math.max(state[c.id],c.threshold/30));});
+    render();});
+  $("presets").appendChild(b);});
+function drawRadar(res){try{var c=$("radar");if(!c||!c.getContext)return;var ctx=c.getContext("2d");if(!ctx)return;
+ var W=c.width,H=c.height,cx=W/2,cy=H/2,Rr=Math.min(W,H)/2-48;
+ ctx.clearRect(0,0,W,H);
+ function pt(i,r){var a=-Math.PI/2+i*2*Math.PI/6;return [cx+r*Math.cos(a),cy+r*Math.sin(a)];}
+ for(var ring=1;ring<=4;ring++){ctx.strokeStyle="#4d3418";ctx.beginPath();
+  for(var i=0;i<6;i++){var p=pt(i,Rr*ring/4);if(i===0)ctx.moveTo(p[0],p[1]);else ctx.lineTo(p[0],p[1]);}
+  ctx.closePath();ctx.stroke();}
+ ctx.fillStyle="#ffd98a";ctx.font="14px sans-serif";ctx.textAlign="center";
+ res.axes.forEach(function(ax,i){var p=pt(i,Rr+26);ctx.fillText(ax.name+" "+ax.score.toFixed(1),p[0],p[1]);});
+ ctx.beginPath();res.axes.forEach(function(ax,i){var p=pt(i,Rr*ax.score/10);
+  if(i===0)ctx.moveTo(p[0],p[1]);else ctx.lineTo(p[0],p[1]);});ctx.closePath();
+ ctx.fillStyle="rgba(231,154,46,0.35)";ctx.fill();ctx.strokeStyle="#e79a2e";ctx.lineWidth=2;ctx.stroke();
+ }catch(e){}}
+function render(){
+ var abv=+$("abv").value;$("vAbv").textContent=" "+abv+"%";
+ COMPOUNDS.forEach(function(c){var el=$("v-"+c.id);if(el)el.textContent=" "+(+state[c.id]).toPrecision(3)+" mg/L";});
+ var res=analyse(state,abv);window.__app.lastResult=res;drawRadar(res);
+ var above=res.compounds.filter(function(r){return r.oav>=1;}).length;
+ $("stats").innerHTML="<div class='stat'>主導風味<b>"+res.dominant+"</b></div>"+
+  "<div class='stat'>平衡度<b>"+(res.balance*100).toFixed(0)+"%</b></div>"+
+  "<div class='stat'>高於閾值化合物<b>"+above+" / "+COMPOUNDS.length+"</b></div>";
+ $("axes").innerHTML=res.axes.map(function(ax){
+   return "<label>"+ax.name+" <span class='val'>"+ax.score.toFixed(2)+"</span></label><div class='bar'><i style='width:"+(ax.score*10)+"%'></i></div>";}).join("");
+ $("tbl").innerHTML="<table><tr><th>化合物</th><th>類別</th><th>濃度</th><th>有效閾值</th><th>OAV</th><th>感知強度</th><th>遮蔽後</th></tr>"+
+  res.compounds.map(function(r){return "<tr><td>"+r.name+"</td><td>"+r.cat+"</td><td>"+r.conc.toPrecision(3)+"</td><td>"+r.threshold.toPrecision(3)+"</td><td>"+r.oav.toFixed(2)+"</td><td>"+r.intensity.toFixed(2)+"</td><td>"+r.effective.toFixed(2)+"</td></tr>";}).join("")+"</table>";
+}
+$("abv").addEventListener("input",render);
+render();
+</script></body></html>
